@@ -6,25 +6,41 @@ from model.game import sync_timers, create_initial_state, update_with_event
 from model.dataset import vectorize_state
 import joblib
 
+def load_lr(path):
+    with open(path, 'rb') as f:
+        means = np.fromfile(f, dtype=np.float64, count=161)
+        stds = np.fromfile(f, dtype=np.float64, count=161)
+        coefs = np.fromfile(f, dtype=np.float64, count=161)
+        intercept = np.fromfile(f, dtype=np.float64, count=1)[0]
+    
+    return {
+        'means': means,
+        'stds': stds,
+        'coefs': coefs,
+        'intercept': intercept
+    }
 
-lr_pipe = joblib.load('logreg.joblib')
-
+model = load_lr('logreg.bin')
 
 with open('./server/runes.json', encoding='utf-8') as f:
     rune_data = json.load(f)
-
 
 def is_strong_event(event):
     if event['type'] == 'ELITE_MONSTER_KILL' and event['killerId'] == 0:
         return False
     return event['type'] in ['CHAMPION_KILL', 'BUILDING_KILL', 'ELITE_MONSTER_KILL']
 
+def predict_proba(x):
+    z = model['intercept']
+    for i, (mean, std, coef) in enumerate(zip(model['means'], model['stds'], model['coefs'])):
+        xs = (x[i] - mean) / std
+        z += coef * xs
+    return 1.0 / (1.0 + np.exp(-z))
 
 def predict_prob(state):
     """Return P(blue wins) for a single state using the trained pipeline."""
     v = vectorize_state(state)
-    arr = np.asarray(v, dtype=np.float64).reshape(1, -1)
-    return float(lr_pipe.predict_proba(arr)[0, 1])
+    return predict_proba(v)
 
 
 def compute_event_deltas(game):
