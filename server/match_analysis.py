@@ -4,7 +4,6 @@ from server.network import send_server_error
 from server.utils import find_participant_with_puuid, get_mass_region
 from model.game import sync_timers, create_initial_state, update_with_event
 from model.dataset import vectorize_state
-import joblib
 
 def load_lr(path):
     with open(path, 'rb') as f:
