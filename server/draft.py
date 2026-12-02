@@ -87,49 +87,9 @@ def _load_model():
             return _model
 
         state = torch.load(CKPT_PATH, map_location=device)
-
-        # Support both plain state_dict and {'model': sd, 'config': {...}}
-        if isinstance(state, dict) and 'model' in state:
-            sd = state['model']
-            cfg = state.get('config', {})
-        else:
-            sd = state
-            cfg = {}
-
-        num_champs = sd['champ_emb.weight'].shape[0]
-        d_model    = sd['champ_emb.weight'].shape[1]
-        dim_ff     = sd['blocks.0.ff.0.weight'].shape[0]
-        num_layers = sum(
-            1 for k in sd
-            if k.startswith('blocks.') and k.endswith('.self_attn.in_proj_weight')
-        )
-        nhead = cfg.get('nhead', NHEAD)
-
-        if len(champion_to_index) != num_champs:
-            raise RuntimeError(
-                f'champion_to_index.json has {len(champion_to_index)} entries '
-                f'but the model embedding has {num_champs}. '
-                f'These must match exactly — the JSON was probably regenerated '
-                f'after the model was trained, or a champion (e.g. Locke) was '
-                f'added to the JSON without retraining the model.'
-            )
-
-        model = DraftTransformer(
-            num_champs=num_champs,
-            d_model=d_model,
-            nhead=nhead,
-            num_layers=num_layers,
-            dim_ff=dim_ff,
-            dropout=0.0,
-        )
-        model.load_state_dict(sd)
+        model = DraftTransformer()
+        model.load_state_dict(state)
         model.to(device).eval()
-
-        print(
-            f'DraftTransformer loaded: num_champs={num_champs}, '
-            f'd_model={d_model}, nhead={nhead}, '
-            f'num_layers={num_layers}, dim_ff={dim_ff}, device={device}'
-        )
 
         _model = model
         return _model
