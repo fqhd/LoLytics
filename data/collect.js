@@ -9,8 +9,8 @@ const env = parse_env_file('.env');
 const EUW_BASE        = 'https://euw1.api.riotgames.com';
 const EUROPE_BASE     = 'https://europe.api.riotgames.com';
 const TARGET_ACCOUNTS = 80_000;
-const TOP_N_ACCOUNTS  = 40_000;
-const MATCHES_PER_ACC = 100;
+const TOP_N_ACCOUNTS  = 10_000;
+const MATCHES_PER_ACC = 50;
 const CONCURRENCY     = 20;
 
 // App limits from X-App-Rate-Limit: 500:10, 30000:600. Use 70 %.

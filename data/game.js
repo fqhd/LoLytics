@@ -32,6 +32,14 @@ const ITEM_EVENT_TYPES    = new Set(['ITEM_PURCHASED', 'ITEM_DESTROYED', 'ITEM_S
 
 const ASSIST_SLOTS = 10;
 
+// -----------------------------------------------------------------
+// Map bounds for Summoner's Rift (from HextechDocs)
+// https://hextechdocs.dev/map-data/
+// max: { x: 14870, y: 14980 }
+// -----------------------------------------------------------------
+const MAP_MAX_X = 14870;
+const MAP_MAX_Y = 14980;
+
 // Per-event byte sizes (no padding). C++ side must mirror this table.
 export const EVENT_SIZES = {
     CHAMPION_KILL:      25,   // 5 hdr + 10 assists + 4 bounty + 1 killerId + 4 shutdownBounty + 1 victimId
@@ -121,7 +129,25 @@ function eventToBin(event) {
     return buf;
 }
 
-export function serializeGame(champions, win, events) {
+// -----------------------------------------------------------------
+// Scale a coordinate to a single unsigned byte (0–255)
+// -----------------------------------------------------------------
+function scaleToByte(value, maxValue) {
+    const clamped = Math.max(0, Math.min(value, maxValue));
+    return Math.round((clamped / maxValue) * 255);
+}
+
+// -----------------------------------------------------------------
+// serializeGame now accepts a `positions` argument.
+// `positions` must be an array of { x: number, y: number }
+// in the same order as the `champions` array.
+// The binary layout is:
+//   [1 byte win]
+//   [2 bytes per player: scaledX, scaledY]
+//   [4 bytes events.length]
+//   [ ...event data... ]
+// -----------------------------------------------------------------
+export function serializeGame(champions, win, events, positions) {
     const champBytes = Buffer.alloc(champions.length);
     for (let i = 0; i < champions.length; i++) {
         const idx = CHAMPION_TO_INDEX[champions[i]];
@@ -129,9 +155,20 @@ export function serializeGame(champions, win, events) {
         champBytes[i] = idx;
     }
 
-    const header = Buffer.alloc(5);
+    // Build the header:
+    // 1 byte for win, then 2 bytes per player (x, y), then 4 bytes for event count
+    const headerSize = 1 + champions.length * 2 + 4;
+    const header = Buffer.alloc(headerSize, 0);
     header.writeUInt8(win ? 1 : 0, 0);
-    header.writeUInt32LE(events.length, 1);
+    let off = 1;
+
+    for (let i = 0; i < champions.length; i++) {
+        const pos = positions[i] || { x: 0, y: 0 }; // fallback to (0,0)
+        header.writeUInt8(scaleToByte(pos.x, MAP_MAX_X), off); off += 1;
+        header.writeUInt8(scaleToByte(pos.y, MAP_MAX_Y), off); off += 1;
+    }
+
+    header.writeUInt32LE(events.length, off);
 
     const parts = [champBytes, header];
     for (const ev of events) parts.push(eventToBin(ev));
@@ -161,6 +198,33 @@ export async function get_game_data(MATCH_ID, key) {
         }
         const win = game.info.participants[0].win;      // participant 0 is always blue
 
+        // -----------------------------------------------------------------
+        // Extract positions at minute 1 (frame index 1).
+        // The timeline frames are at minute intervals.
+        // frame[0] = minute 0, frame[1] = minute 1, etc.
+        // -----------------------------------------------------------------
+        const positions = [];
+        const minute1Frame = timeline.info.frames[1]; // minute 1
+        if (minute1Frame && minute1Frame.participantFrames) {
+            // participantFrames is an object keyed by participant ID (1–10)
+            // We need to align them with the `champions` array order.
+            // The champion order comes from game.info.participants (1–10).
+            for (const participant of game.info.participants) {
+                const pid = participant.participantId; // 1–10
+                const pFrame = minute1Frame.participantFrames[pid];
+                if (pFrame && pFrame.position) {
+                    positions.push({ x: pFrame.position.x, y: pFrame.position.y });
+                } else {
+                    positions.push({ x: 0, y: 0 }); // fallback if missing
+                }
+            }
+        } else {
+            // If minute 1 is missing, fill with zeros
+            for (let i = 0; i < champions.length; i++) {
+                positions.push({ x: 0, y: 0 });
+            }
+        }
+
         function is_strong_event(event) {
             if (event.type === 'ELITE_MONSTER_KILL' && event.killerId === 0) {
                 return false;
@@ -183,7 +247,7 @@ export async function get_game_data(MATCH_ID, key) {
             }
         }
 
-        const binary = serializeGame(champions, win, events);
+        const binary = serializeGame(champions, win, events, positions);
 
         return { binary, match: game };
     } catch (e) {
